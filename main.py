@@ -18,13 +18,19 @@ def parse_sitemap(sitemap_url):
     root = ET.fromstring(xml_content)
     urls = []
 
-    if "sitemap" in root.tag.lower():  # sitemap index
-        for child in root:
-            loc = child[0].text
-            urls.extend(parse_sitemap(loc))
-    else:  # URL set
-        for child in root:
-            loc = child[0].text
+    if "sitemapindex" in root.tag.lower():
+        for sitemap in root.findall("{*}sitemap"):
+            loc = sitemap.find("{*}loc").text
+            try:
+                # Try parsing as another sitemap
+                urls.extend(parse_sitemap(loc))
+            except:
+                # If not XML, just ignore
+                pass
+
+    elif "urlset" in root.tag.lower():
+        for url in root.findall("{*}url"):
+            loc = url.find("{*}loc").text
             urls.append(loc)
 
     return urls
