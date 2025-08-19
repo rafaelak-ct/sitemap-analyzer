@@ -13,9 +13,9 @@ COMMON_SITEMAP_PATHS = [
 
 def fetch_xml(url):
     headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                          "AppleWebKit/537.36 (KHTML, like Gecko) "
-                          "Chrome/115.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                      "AppleWebKit/537.36 (KHTML, like Gecko) "
+                      "Chrome/115.0 Safari/537.36"
     }
     try:
         response = requests.get(url, headers=headers, timeout=10)
@@ -28,32 +28,50 @@ def parse_sitemap(sitemap_url):
     xml_content = fetch_xml(sitemap_url)
     root = ET.fromstring(xml_content)
     urls = []
+    sitemap_category = "others"
 
+    # Infer category from sitemap URL
+    path = urlparse(sitemap_url).path.lower()
+    if "post" in path or "blog" in path:
+        sitemap_category = "blog_posts"
+    elif "product" in path:
+        sitemap_category = "products"
+    elif "category" in path or "collection" in path:
+        sitemap_category = "categories"
+    elif "page" in path:
+        sitemap_category = "pages"
+
+    # If this is a sitemap index (multiple sitemaps)
     if "sitemapindex" in root.tag.lower():
         for sitemap in root.findall("{*}sitemap"):
             loc = sitemap.find("{*}loc").text
             try:
-                urls.extend(parse_sitemap(loc))
+                urls.extend(parse_sitemap(loc))  # recursive call
             except:
                 pass
+
+    # If this is a regular URL set
     elif "urlset" in root.tag.lower():
         for url in root.findall("{*}url"):
-            loc = url.find("{*}loc").text
-            urls.append(loc)
+            loc_elem = url.find("{*}loc")
+            if loc_elem is not None and loc_elem.text:
+                urls.append((loc_elem.text, sitemap_category))  # keep category info
+
+    else:
+        # Fallback: try to treat any <loc> inside as URL
+        for loc in root.findall(".//{*}loc"):
+            if loc.text:
+                urls.append((loc.text, sitemap_category))
+
     return urls
 
-def categorize_urls(urls):
+def categorize_urls(urls_with_category):
     categories = {"pages": [], "blog_posts": [], "products": [], "categories": [], "others": []}
-    for url in urls:
-        path = urlparse(url).path.lower()
-        if "/blog" in path:
-            categories["blog_posts"].append(url)
-        elif "/product" in path:
-            categories["products"].append(url)
-        elif "/category" in path:
-            categories["categories"].append(url)
+    for url, cat in urls_with_category:
+        if cat in categories:
+            categories[cat].append(url)
         else:
-            categories["pages"].append(url)
+            categories["others"].append(url)
     return categories
 
 def find_sitemap(domain: str):
