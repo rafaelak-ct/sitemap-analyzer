@@ -1,0 +1,88 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Sitemap Analyzer",
+    "description": "Analyzes a website's sitemap and categorizes URLs into pages, products, blog posts, and categories.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://sitemap-analyzer-um3k.onrender.com"
+    }
+  ],
+  "paths": {
+    "/analyze": {
+      "get": {
+        "summary": "Analyze a sitemap",
+        "operationId": "analyze_sitemap",
+        "description": "Provide a domain or a specific sitemap URL. Returns categorized URLs and counts.",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "description": "Full URL of the website domain to automatically detect the sitemap, e.g., https://example.com",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sitemap_url",
+            "in": "query",
+            "description": "Optional: specific sitemap URL to analyze instead of auto-detecting",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successfully analyzed sitemap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total_urls": { "type": "integer" },
+                    "categories": {
+                      "type": "object",
+                      "additionalProperties": { "type": "integer" }
+                    },
+                    "sample_urls": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Could not find sitemap or failed to process",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HTTPError": {
+        "type": "object",
+        "properties": {
+          "detail": { "type": "string" }
+        }
+      }
+    }
+  }
+}

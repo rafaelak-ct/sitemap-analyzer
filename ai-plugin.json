@@ -1,0 +1,15 @@
+{
+  "schema_version": "v1",
+  "name_for_human": "Sitemap Analyzer",
+  "name_for_model": "sitemap_analyzer",
+  "description_for_human": "“Welcome! I can analyze and count XML sitemap and categorize URLs into pages, blog posts, products, or categories. Provide a URL to start.",
+  "description_for_model": "Use this API to analyze sitemaps. Provide a domain URL.",
+  "auth": { "type": "none" },
+  "api": {
+    "type": "openapi",
+    "url": "https://sitemap-analyzer-um3k.onrender.com/openapi.json",
+    "is_user_authenticated": false
+  },
+  "logo_url": "https://sitemap-analyzer-um3k.onrender.com/logo.png",
+  "contact_email": "rafaela.kurumoto@coalitiontechnologies.com"
+}
