@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Sitemap Analyzer",
-    "description": "Analyzes a website's sitemap and categorizes URLs into pages, products, blog posts, and categories.",
+    "description": "Analyze and categorize URLs from a sitemap.",
     "version": "1.0.0"
   },
   "servers": [
@@ -13,74 +13,30 @@
   "paths": {
     "/analyze": {
       "get": {
-        "summary": "Analyze a sitemap",
-        "operationId": "analyze_sitemap",
-        "description": "Provide a domain or a specific sitemap URL. Returns categorized URLs and counts.",
+        "summary": "Analyze Sitemap",
+        "operationId": "AnalyzeSitemap",
         "parameters": [
           {
             "name": "domain",
             "in": "query",
-            "description": "Full URL of the website domain to automatically detect the sitemap, e.g., https://example.com",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "schema": { "type": "string" }
           },
           {
             "name": "sitemap_url",
             "in": "query",
-            "description": "Optional: specific sitemap URL to analyze instead of auto-detecting",
             "required": false,
-            "schema": {
-              "type": "string"
-            }
+            "schema": { "type": "string" }
           }
         ],
         "responses": {
           "200": {
-            "description": "Successfully analyzed sitemap",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "total_urls": { "type": "integer" },
-                    "categories": {
-                      "type": "object",
-                      "additionalProperties": { "type": "integer" }
-                    },
-                    "sample_urls": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "type": "array",
-                        "items": { "type": "string" }
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
           },
           "400": {
-            "description": "Could not find sitemap or failed to process",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPError"
-                }
-              }
-            }
+            "description": "Validation Error"
           }
-        }
-      }
-    }
-  },
-  "components": {
-    "schemas": {
-      "HTTPError": {
-        "type": "object",
-        "properties": {
-          "detail": { "type": "string" }
         }
       }
     }
