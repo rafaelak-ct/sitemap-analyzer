@@ -1,36 +1,48 @@
 from fastapi import FastAPI, HTTPException
 import requests
-import xml.etree.ElementTree as ET
+from lxml import etree
 from urllib.parse import urljoin, urlparse
+import logging
 
 app = FastAPI()
 
+logging.basicConfig(level=logging.INFO)
+
 COMMON_SITEMAP_PATHS = [
-    "/sitemap.xml",            # default WordPress / Magento / Shopify fallback
+    "/sitemap.xml",            # default WP / Magento / Shopify fallback
     "/sitemap_index.xml",      # WordPress Yoast / All-in-One SEO
     "/xmlsitemap.php"          # BigCommerce
 ]
 
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                  "AppleWebKit/537.36 (KHTML, like Gecko) "
+                  "Chrome/115.0 Safari/537.36"
+}
+
 def fetch_xml(url):
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                      "AppleWebKit/537.36 (KHTML, like Gecko) "
-                      "Chrome/115.0 Safari/537.36"
-    }
+    logging.info(f"Fetching URL: {url}")
     try:
-        response = requests.get(url, headers=headers, timeout=10)
+        response = requests.get(url, headers=HEADERS, timeout=10)
         response.raise_for_status()
         return response.text
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        logging.error(f"Error fetching {url}: {e}")
+        raise HTTPException(status_code=400, detail=f"Error fetching {url}: {e}")
 
 def parse_sitemap(sitemap_url):
+    """Fetch and parse a sitemap (or sitemap index), recursively."""
     xml_content = fetch_xml(sitemap_url)
-    root = ET.fromstring(xml_content)
+    try:
+        root = etree.fromstring(xml_content.encode("utf-8"))
+    except etree.XMLSyntaxError as e:
+        logging.error(f"Failed to parse XML at {sitemap_url}: {e}")
+        raise HTTPException(status_code=400, detail=f"Invalid XML at {sitemap_url}: {e}")
+
     urls = []
     sitemap_category = "others"
 
-    # Infer category from sitemap URL
+    # Infer category from sitemap URL path
     path = urlparse(sitemap_url).path.lower()
     if "post" in path or "blog" in path:
         sitemap_category = "blog_posts"
@@ -41,27 +53,25 @@ def parse_sitemap(sitemap_url):
     elif "page" in path:
         sitemap_category = "pages"
 
-    # If this is a sitemap index (multiple sitemaps)
+    # Sitemap index (multiple sitemaps)
     if "sitemapindex" in root.tag.lower():
-        for sitemap in root.findall("{*}sitemap"):
-            loc = sitemap.find("{*}loc").text
-            try:
-                urls.extend(parse_sitemap(loc))  # recursive call
-            except:
-                pass
-
-    # If this is a regular URL set
-    elif "urlset" in root.tag.lower():
-        for url in root.findall("{*}url"):
-            loc_elem = url.find("{*}loc")
+        for sitemap in root.findall(".//{*}sitemap"):
+            loc_elem = sitemap.find("{*}loc")
             if loc_elem is not None and loc_elem.text:
-                urls.append((loc_elem.text, sitemap_category))  # keep category info
-
+                child_sitemap = loc_elem.text.strip()
+                logging.info(f"Found child sitemap: {child_sitemap}")
+                urls.extend(parse_sitemap(child_sitemap))  # recursive
+    # Regular URL set
+    elif "urlset" in root.tag.lower():
+        for url_elem in root.findall(".//{*}url"):
+            loc_elem = url_elem.find("{*}loc")
+            if loc_elem is not None and loc_elem.text:
+                urls.append((loc_elem.text.strip(), sitemap_category))
     else:
-        # Fallback: try to treat any <loc> inside as URL
-        for loc in root.findall(".//{*}loc"):
-            if loc.text:
-                urls.append((loc.text, sitemap_category))
+        # Fallback: grab any <loc> tags
+        for loc_elem in root.findall(".//{*}loc"):
+            if loc_elem.text:
+                urls.append((loc_elem.text.strip(), sitemap_category))
 
     return urls
 
@@ -79,6 +89,7 @@ def find_sitemap(domain: str):
         url = urljoin(domain.rstrip("/"), path)
         try:
             fetch_xml(url)
+            logging.info(f"Found sitemap at: {url}")
             return url
         except:
             continue
@@ -105,4 +116,5 @@ def analyze_sitemap(domain: str, sitemap_url: str = None):
             "sample_urls": {k: v[:5] for k, v in categories.items()}
         }
     except Exception as e:
+        logging.error(f"Error analyzing sitemap: {e}")
         raise HTTPException(status_code=400, detail=f"Could not process sitemap: {e}")
