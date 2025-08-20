@@ -38,24 +38,29 @@ def _attempt_requests(url: str, ua: str) -> str:
     return resp.text
 
 def fetch_text(url: str) -> str:
-    """Fetch as a real browser; try multiple strategies to bypass simple WAFs/403."""
+    """
+    Fetch any URL using hardened methods (requests, cloudscraper, curl_cffi).
+    Shopify sitemaps are handled separately in fetch_xml.
+    """
     last_err = None
     uas = [
-        # Chrome (Windows)
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        # Safari (macOS)
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
         "(KHTML, like Gecko) Version/17.0 Safari/605.1.15",
-        # Edge (Windows)
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 Edg/125.0.0.0",
     ]
 
-    # 1) Try requests with a few realistic UAs
     for ua in uas:
         try:
-            return _attempt_requests(url, ua)
+            headers = {
+                "User-Agent": ua,
+                "Accept": "application/xml,text/xml,application/xhtml+xml,text/html;q=0.9,*/*;q=0.8",
+            }
+            resp = requests.get(url, headers=headers, timeout=30)
+            resp.raise_for_status()
+            return resp.text
         except requests.exceptions.HTTPError as e:
             status = getattr(e.response, "status_code", 0)
             if status and status not in (403, 429, 503):
@@ -64,16 +69,9 @@ def fetch_text(url: str) -> str:
         except Exception as e:
             last_err = e
 
-    # 2) Shopify sitemaps are known to work with requests; skip cloudscraper
-    if any(keyword in url for keyword in ["sitemap_products", "sitemap_pages", "sitemap_collections", "sitemap_blogs"]):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Shopify sitemap blocked by requests: last error: {last_err}",
-        )
-
-    # 3) Try cloudscraper for other domains
+    # cloudscraper fallback
     try:
-        import cloudscraper  # type: ignore
+        import cloudscraper
         scraper = cloudscraper.create_scraper(
             browser={"browser": "chrome", "platform": "windows", "mobile": False}
         )
@@ -83,9 +81,9 @@ def fetch_text(url: str) -> str:
     except Exception as e:
         last_err = e
 
-    # 4) Try curl_cffi as last fallback
+    # curl_cffi fallback
     try:
-        from curl_cffi import requests as curlreq  # type: ignore
+        from curl_cffi import requests as curlreq
         r = curlreq.get(url, impersonate="chrome124", timeout=45)
         if r.status_code < 400:
             return r.text
@@ -100,14 +98,16 @@ def fetch_text(url: str) -> str:
 
 
 def fetch_xml(url: str) -> str:
-    """Fetch XML content, handling Shopify quirks."""
+    """
+    Fetch XML content, handling Shopify quirks.
+    Shopify sitemaps must use plain requests to avoid XML parsing errors.
+    """
     # Detect Shopify sitemap
     is_shopify = any(keyword in url for keyword in [
         "sitemap_products", "sitemap_pages", "sitemap_collections", "sitemap_blogs"
     ])
 
     if is_shopify:
-        # Shopify: plain requests only
         resp = requests.get(
             url,
             headers={
@@ -119,10 +119,9 @@ def fetch_xml(url: str) -> str:
             timeout=30,
         )
         resp.raise_for_status()
-        text = resp.content.decode("utf-8-sig").strip()  # remove BOM if present
-        return text
+        # decode UTF-8 + remove BOM if present
+        return resp.content.decode("utf-8-sig").strip()
     else:
-        # Other sites: use the hardened fetch_text (Cloudscraper, curl_cffi fallback)
         return fetch_text(url)
 
 
