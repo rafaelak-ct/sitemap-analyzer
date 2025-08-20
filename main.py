@@ -35,37 +35,30 @@ def infer_category_from_url(url):
     parsed = urlparse(url)
     qs = parse_qs(parsed.query)
 
-    # BigCommerce / query param style
+    # BigCommerce style
     if "type" in qs:
         return qs["type"][0].lower()
 
+    # Shopify or path-based guessing
     path = parsed.path.lower()
 
-    # Shopify / other common keywords
-    if "/blog" in path or "post" in path:
-        return "blog_posts"
-    elif "/product" in path:
-        return "products"
-    elif "/category" in path or "/collection" in path:
-        return "categories"
-    elif "/page" in path:
-        return "pages"
-
-    # WordPress sitemap types
-    elif "post-sitemap" in path:
-        return "blog_posts"
-    elif "page-sitemap" in path:
-        return "pages"
-    elif "product-sitemap" in path:
-        return "products"
-    elif "category-sitemap" in path or "product_cat-sitemap" in path:
-        return "categories"
-    elif "post_tag-sitemap" in path:
-        return "tags"
-    elif "brand-sitemap" in path or "product_brand-sitemap" in path:
-        return "brands"
-
-    return "others"
+    # Remove query parameters and trailing slashes
+    filename = path.rstrip("/").split("/")[-1]  # e.g., post-sitemap.xml
+    if filename.endswith(".xml"):
+        category_name = filename.replace(".xml", "")  # e.g., post-sitemap
+        return category_name
+    else:
+        # fallback
+        if "/blog" in path or "post" in path:
+            return "blog_posts"
+        elif "/product" in path:
+            return "products"
+        elif "/category" in path or "/collection" in path:
+            return "categories"
+        elif "/page" in path:
+            return "pages"
+        else:
+            return "others"
 
 def parse_sitemap(sitemap_url):
     xml_content = fetch_xml(sitemap_url)
@@ -101,20 +94,11 @@ def parse_sitemap(sitemap_url):
     return urls
 
 def categorize_urls(urls_with_category):
-    categories = {
-        "pages": [],
-        "blog_posts": [],
-        "products": [],
-        "categories": [],
-        "tags": [],
-        "brands": [],
-        "others": []
-    }
+    categories = {}
     for url, cat in urls_with_category:
-        if cat in categories:
-            categories[cat].append(url)
-        else:
-            categories["others"].append(url)
+        if cat not in categories:
+            categories[cat] = []
+        categories[cat].append(url)
     return categories
 
 def find_sitemap(domain: str):
