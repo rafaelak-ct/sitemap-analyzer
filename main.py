@@ -11,6 +11,13 @@ COMMON_SITEMAP_PATHS = [
     "/xmlsitemap.php"
 ]
 
+def normalize_domain(domain: str) -> str:
+    """Ensure domain has a scheme (https) and no trailing slash"""
+    domain = domain.strip()
+    if not domain.startswith("http://") and not domain.startswith("https://"):
+        domain = "https://" + domain
+    return domain.rstrip("/")
+
 def fetch_xml(url):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -25,13 +32,24 @@ def fetch_xml(url):
         raise HTTPException(status_code=400, detail=str(e))
 
 def infer_category_from_url(url):
-    # Try BigCommerce / query param style first
     parsed = urlparse(url)
     qs = parse_qs(parsed.query)
+
+    # BigCommerce query param style
     if "type" in qs:
         return qs["type"][0].lower()
 
-    # Fallback to path-based guessing
+    # Shopify specific patterns
+    if "sitemap_products" in parsed.path:
+        return "products"
+    if "sitemap_collections" in parsed.path:
+        return "categories"
+    if "sitemap_pages" in parsed.path:
+        return "pages"
+    if "sitemap_blogs" in parsed.path:
+        return "blog_posts"
+
+    # Generic fallback path-based guessing
     path = parsed.path.lower()
     if "/blog" in path or "post" in path:
         return "blog_posts"
@@ -56,10 +74,8 @@ def parse_sitemap(sitemap_url):
             if loc_elem is not None and loc_elem.text:
                 child_url = loc_elem.text
                 try:
-                    # Use type inference for child sitemap
                     child_category = infer_category_from_url(child_url)
                     child_urls = parse_sitemap(child_url)
-                    # Pass the category down to all child URLs
                     for u, _ in child_urls:
                         urls.append((u, child_category))
                 except:
@@ -89,8 +105,9 @@ def categorize_urls(urls_with_category):
     return categories
 
 def find_sitemap(domain: str):
+    domain = normalize_domain(domain)
     for path in COMMON_SITEMAP_PATHS:
-        url = urljoin(domain.rstrip("/"), path)
+        url = urljoin(domain, path)
         try:
             fetch_xml(url)
             return url
