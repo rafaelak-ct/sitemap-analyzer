@@ -4,6 +4,7 @@ from urllib.parse import urljoin, urlparse, parse_qs
 import xml.etree.ElementTree as ET
 import requests
 from fastapi import FastAPI, HTTPException, Query
+import re
 
 app = FastAPI()
 
@@ -41,33 +42,26 @@ def fetch_text(url: str) -> str:
     """Fetch as a real browser; try multiple strategies to bypass simple WAFs/403."""
     last_err = None
     uas = [
-        # Chrome (Windows)
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        # Safari (macOS)
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-        "(KHTML, like Gecko) Version/17.0 Safari/605.1.15",
-        # Edge (Windows)
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 Edg/125.0.0.0",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 Edg/125.0.0.0",
     ]
 
-    # 1) Try requests with a few realistic UAs
+    # 1) requests
     for ua in uas:
         try:
             return _attempt_requests(url, ua)
         except requests.exceptions.HTTPError as e:
             status = getattr(e.response, "status_code", 0)
-            # For non anti-bot errors, bubble up immediately
             if status and status not in (403, 429, 503):
                 raise HTTPException(status_code=status, detail=f"Fetch error: {e}")
             last_err = e
         except Exception as e:
             last_err = e
 
-    # 2) Try cloudscraper (Cloudflare IUAM bypass)
+    # 2) cloudscraper
     try:
-        import cloudscraper  # type: ignore
+        import cloudscraper
         scraper = cloudscraper.create_scraper(
             browser={"browser": "chrome", "platform": "windows", "mobile": False}
         )
@@ -75,11 +69,11 @@ def fetch_text(url: str) -> str:
         r.raise_for_status()
         return r.text
     except Exception as e:
-        last_err = e  # keep last error for reporting
+        last_err = e
 
-    # 3) Try curl_cffi (Chrome JA3/TLS impersonation)
+    # 3) curl_cffi
     try:
-        from curl_cffi import requests as curlreq  # type: ignore
+        from curl_cffi import requests as curlreq
         r = curlreq.get(url, impersonate="chrome124", timeout=45)
         if r.status_code < 400:
             return r.text
@@ -87,10 +81,29 @@ def fetch_text(url: str) -> str:
     except Exception as e:
         last_err = e
 
+    # 4) Playwright
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"]
+            )
+            context = browser.new_context(user_agent=uas[0])
+            page = context.new_page()
+            page.goto(url, timeout=60000)
+            page.wait_for_selector("urlset, sitemapindex", timeout=15000)
+            content = page.content()
+            browser.close()
+            return content
+    except Exception as e:
+        last_err = e
+
     raise HTTPException(
         status_code=403,
         detail=f"Access forbidden or blocked by anti-bot. Last error: {last_err}",
     )
+
 
 def fetch_xml(url: str) -> str:
     """Fetch text and return it (XML expected by caller)."""
@@ -170,12 +183,21 @@ def infer_category_from_url(url: str) -> str:
 
 def parse_sitemap(sitemap_url: str):
     xml_content = fetch_xml(sitemap_url)
-    root = ET.fromstring(xml_content)
-    urls = []
 
+    try:
+        root = ET.fromstring(xml_content)
+    except ET.ParseError:
+        # fallback: maybe it's HTML, extract <loc> manually
+        urls = []
+        for match in re.findall(r"<loc>(.*?)</loc>", xml_content, re.IGNORECASE | re.DOTALL):
+            u = match.strip()
+            if u:
+                urls.append((u, infer_category_from_url(u)))
+        return urls
+
+    urls = []
     tag = root.tag.lower()
     if "sitemapindex" in tag:
-        # Parse each child sitemap and propagate the inferred category from child sitemap filename
         for sitemap in root.findall("{*}sitemap"):
             loc_elem = sitemap.find("{*}loc")
             if loc_elem is not None and loc_elem.text:
@@ -196,7 +218,6 @@ def parse_sitemap(sitemap_url: str):
                 urls.append((u, infer_category_from_url(u)))
 
     else:
-        # Fallback: collect any <loc> nodes
         for loc_elem in root.findall(".//{*}loc"):
             if loc_elem.text:
                 u = loc_elem.text.strip()
