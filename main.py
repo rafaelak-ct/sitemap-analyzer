@@ -35,22 +35,13 @@ def infer_category_from_url(url):
     parsed = urlparse(url)
     qs = parse_qs(parsed.query)
 
-    # BigCommerce query param style
+    # BigCommerce / query param style
     if "type" in qs:
         return qs["type"][0].lower()
 
-    # Shopify specific patterns
-    if "sitemap_products" in parsed.path:
-        return "products"
-    if "sitemap_collections" in parsed.path:
-        return "categories"
-    if "sitemap_pages" in parsed.path:
-        return "pages"
-    if "sitemap_blogs" in parsed.path:
-        return "blog_posts"
-
-    # Generic fallback path-based guessing
     path = parsed.path.lower()
+
+    # Shopify / other common keywords
     if "/blog" in path or "post" in path:
         return "blog_posts"
     elif "/product" in path:
@@ -59,8 +50,22 @@ def infer_category_from_url(url):
         return "categories"
     elif "/page" in path:
         return "pages"
-    else:
-        return "others"
+
+    # WordPress sitemap types
+    elif "post-sitemap" in path:
+        return "blog_posts"
+    elif "page-sitemap" in path:
+        return "pages"
+    elif "product-sitemap" in path:
+        return "products"
+    elif "category-sitemap" in path or "product_cat-sitemap" in path:
+        return "categories"
+    elif "post_tag-sitemap" in path:
+        return "tags"
+    elif "brand-sitemap" in path or "product_brand-sitemap" in path:
+        return "brands"
+
+    return "others"
 
 def parse_sitemap(sitemap_url):
     xml_content = fetch_xml(sitemap_url)
@@ -96,7 +101,15 @@ def parse_sitemap(sitemap_url):
     return urls
 
 def categorize_urls(urls_with_category):
-    categories = {"pages": [], "blog_posts": [], "products": [], "categories": [], "others": []}
+    categories = {
+        "pages": [],
+        "blog_posts": [],
+        "products": [],
+        "categories": [],
+        "tags": [],
+        "brands": [],
+        "others": []
+    }
     for url, cat in urls_with_category:
         if cat in categories:
             categories[cat].append(url)
