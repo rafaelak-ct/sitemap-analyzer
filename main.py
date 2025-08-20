@@ -19,17 +19,49 @@ def normalize_domain(domain: str) -> str:
     return domain.rstrip("/")
 
 def fetch_xml(url):
+    # Try to look like a real browser
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                      "AppleWebKit/537.36 (KHTML, like Gecko) "
-                      "Chrome/115.0 Safari/537.36"
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/115.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Referer": url,  # Pretend we came from same site
+        "Connection": "keep-alive",
     }
+
     try:
-        response = requests.get(url, headers=headers, timeout=10)
+        response = requests.get(
+            url,
+            headers=headers,
+            timeout=15,
+            allow_redirects=True  # follow http→https or www→non-www redirects
+        )
         response.raise_for_status()
         return response.text
+
+    except requests.exceptions.HTTPError as e:
+        # Retry with a different User-Agent if 403 Forbidden
+        if response.status_code == 403:
+            alt_headers = headers.copy()
+            alt_headers["User-Agent"] = (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                "Version/15.1 Safari/605.1.15"
+            )
+            try:
+                alt_response = requests.get(url, headers=alt_headers, timeout=15)
+                alt_response.raise_for_status()
+                return alt_response.text
+            except Exception as e2:
+                raise HTTPException(status_code=403, detail=f"Access forbidden: {e2}")
+        raise HTTPException(status_code=response.status_code, detail=str(e))
+
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=f"Fetch error: {e}")
 
 def infer_category_from_url(url):
     parsed = urlparse(url)
