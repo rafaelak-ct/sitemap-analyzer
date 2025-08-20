@@ -4,4 +4,3 @@ requests
 lxml
 cloudscraper
 curl_cffi
-playwright
