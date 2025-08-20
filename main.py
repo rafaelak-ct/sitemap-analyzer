@@ -100,8 +100,31 @@ def fetch_text(url: str) -> str:
 
 
 def fetch_xml(url: str) -> str:
-    """Fetch text and return it (XML expected by caller)."""
-    return fetch_text(url)
+    """Fetch XML content, handling Shopify quirks."""
+    # Detect Shopify sitemap
+    is_shopify = any(keyword in url for keyword in [
+        "sitemap_products", "sitemap_pages", "sitemap_collections", "sitemap_blogs"
+    ])
+
+    if is_shopify:
+        # Shopify: plain requests only
+        resp = requests.get(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                              "AppleWebKit/537.36 (KHTML, like Gecko) "
+                              "Chrome/125.0.0.0 Safari/537.36",
+                "Accept": "application/xml,text/xml,*/*;q=0.9",
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        text = resp.content.decode("utf-8-sig").strip()  # remove BOM if present
+        return text
+    else:
+        # Other sites: use the hardened fetch_text (Cloudscraper, curl_cffi fallback)
+        return fetch_text(url)
+
 
 # ---------- NORMALIZATION & DISCOVERY ----------
 
