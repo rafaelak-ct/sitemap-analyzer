@@ -58,14 +58,20 @@ def fetch_text(url: str) -> str:
             return _attempt_requests(url, ua)
         except requests.exceptions.HTTPError as e:
             status = getattr(e.response, "status_code", 0)
-            # For non anti-bot errors, bubble up immediately
             if status and status not in (403, 429, 503):
                 raise HTTPException(status_code=status, detail=f"Fetch error: {e}")
             last_err = e
         except Exception as e:
             last_err = e
 
-    # 2) Try cloudscraper (Cloudflare IUAM bypass)
+    # 2) Shopify sitemaps are known to work with requests; skip cloudscraper
+    if any(keyword in url for keyword in ["sitemap_products", "sitemap_pages", "sitemap_collections", "sitemap_blogs"]):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Shopify sitemap blocked by requests: last error: {last_err}",
+        )
+
+    # 3) Try cloudscraper for other domains
     try:
         import cloudscraper  # type: ignore
         scraper = cloudscraper.create_scraper(
@@ -75,9 +81,9 @@ def fetch_text(url: str) -> str:
         r.raise_for_status()
         return r.text
     except Exception as e:
-        last_err = e  # keep last error for reporting
+        last_err = e
 
-    # 3) Try curl_cffi (Chrome JA3/TLS impersonation)
+    # 4) Try curl_cffi as last fallback
     try:
         from curl_cffi import requests as curlreq  # type: ignore
         r = curlreq.get(url, impersonate="chrome124", timeout=45)
@@ -91,6 +97,7 @@ def fetch_text(url: str) -> str:
         status_code=403,
         detail=f"Access forbidden or blocked by anti-bot. Last error: {last_err}",
     )
+
 
 def fetch_xml(url: str) -> str:
     """Fetch text and return it (XML expected by caller)."""
