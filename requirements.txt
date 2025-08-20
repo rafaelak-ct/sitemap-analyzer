@@ -2,3 +2,5 @@ fastapi
 uvicorn
 requests
 lxml
+cloudscraper
+curl_cffi
