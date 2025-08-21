@@ -4,5 +4,3 @@ requests
 lxml
 cloudscraper
 curl_cffi
-urllib3
-brotli
