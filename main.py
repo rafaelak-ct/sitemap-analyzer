@@ -284,7 +284,7 @@ def analyze_sitemap(
             "sitemap_used": sitemap_to_use,
             "total_urls": len(urls),
             "categories": {k: len(v) for k, v in categories.items()},
-            "sample_urls": {k: v[:5] for k, v in categories.items()},
+            "urls": {k: v for k, v in categories.items()},
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not process sitemap: {e}")
