@@ -1,9 +1,12 @@
 # --- NEW/UPDATED IMPORTS ---
 from typing import Optional, List
+import re
+from html import escape
 from urllib.parse import urljoin, urlparse, parse_qs
 import xml.etree.ElementTree as ET
 import requests
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 
 app = FastAPI()
 
@@ -239,6 +242,72 @@ def categorize_urls(urls_with_category):
         categories.setdefault(cat, []).append(url)
     return categories
 
+def group_summary_counts(counts: dict[str, int]) -> dict[str, dict[str, int]]:
+    sections: dict[str, dict[str, int]] = {
+        "Pages": {},
+        "Custom Post Types": {},
+        "Taxonomies (Categories)": {},
+        "Other URL Groups": {},
+    }
+    post_type_labels = {
+        "post": "Blog Posts",
+        "blog-posts": "Blog Posts",
+        "job": "Jobs",
+        "news-release": "News Releases",
+        "staff-directory": "Staff Directory",
+        "calendar-event": "Calendar Events",
+        "faq": "FAQs",
+        "faqs": "FAQs",
+        "alert": "Alerts",
+        "product": "Products",
+    }
+    taxonomy_labels = {
+        "category": "Blog Categories",
+        "blog-category": "Blog Categories",
+        "job-category": "Job Categories",
+        "job-cat": "Job Categories",
+        "news-release-category": "News Release Categories",
+        "news-release-cat": "News Release Categories",
+        "post-tag": "Blog Tags",
+        "product-cat": "Product Categories",
+        "product-tag": "Product Tags",
+    }
+
+    for category, count in counts.items():
+        slug = category.replace("_", "-").lower()
+        core = re.fullmatch(r"wp-sitemap-(posts|taxonomies)-(.+?)-\d+", slug)
+        named = re.fullmatch(r"(.+)-sitemap\d*", slug)
+        if core:
+            slug = core[2]
+        elif named:
+            slug = named[1]
+
+        if slug in {"page", "pages"}:
+            section, label = "Pages", "Pages"
+        elif (core and core[1] == "taxonomies") or (
+            not core and (
+                slug in taxonomy_labels
+                or slug.endswith(("-category", "-categories", "-cat", "-tag", "-tags"))
+                or slug in {"categories", "tags"}
+            )
+        ):
+            section = "Taxonomies (Categories)"
+            label = taxonomy_labels.get(slug, slug.replace("-", " ").title())
+            if slug.endswith("-category") and slug not in taxonomy_labels:
+                label = label.removesuffix("Category") + "Categories"
+        elif core or named or slug in post_type_labels or slug == "products":
+            section = "Custom Post Types"
+            label = post_type_labels.get(slug, slug.replace("-", " ").title())
+        else:
+            section = "Other URL Groups"
+            label = slug.replace("-", " ").title()
+
+        rows = sections[section]
+        rows[label] = rows.get(label, 0) + count
+
+    return {heading: rows for heading, rows in sections.items() if rows}
+
+
 def find_sitemap(domain: str) -> Optional[str]:
     # Try base and www/non-www variants
     for base in domain_variants(domain):
@@ -265,9 +334,24 @@ def find_sitemap(domain: str) -> Optional[str]:
 
 @app.get("/analyze")
 def analyze_sitemap(
+    request: Request,
     sitemap_url: Optional[str] = Query(None, description="Direct sitemap URL (preferred if known)"),
     domain: Optional[str] = Query(None, description="Domain, used if sitemap_url not provided (e.g., example.com)"),
 ):
+    analysis = analyze(sitemap_url, domain)
+    summary_url = request.url_for("sitemap_summary").include_query_params(
+        sitemap_url=analysis["sitemap_used"]
+    )
+    return {
+        "sitemap_used": analysis["sitemap_used"],
+        "total_urls": analysis["total_urls"],
+        "categories": analysis["categories"],
+        "summary_url": str(summary_url),
+        "urls": analysis["urls"],
+    }
+
+
+def analyze(sitemap_url: Optional[str], domain: Optional[str]):
     if sitemap_url:
         sitemap_to_use = sitemap_url.strip()
     elif domain:
@@ -280,11 +364,94 @@ def analyze_sitemap(
     try:
         urls = parse_sitemap(sitemap_to_use)
         categories = categorize_urls(urls)
+        counts = {category: len(group) for category, group in categories.items()}
         return {
             "sitemap_used": sitemap_to_use,
             "total_urls": len(urls),
-            "categories": {k: len(v) for k, v in categories.items()},
-            "urls": {k: v for k, v in categories.items()},
+            "categories": counts,
+            "urls": categories,
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not process sitemap: {e}")
+
+
+@app.get("/summary", response_class=HTMLResponse, include_in_schema=False)
+def sitemap_summary(sitemap_url: str = "") -> HTMLResponse:
+    result_html = ""
+    status_code = 200
+    if sitemap_url.strip():
+        try:
+            analysis = analyze(sitemap_url=sitemap_url, domain=None)
+        except HTTPException as error:
+            status_code = error.status_code
+            result_html = f'<p role="alert">{escape(str(error.detail))}</p>'
+        else:
+            sections = group_summary_counts(analysis["categories"])
+            if sections:
+                summary_html = "".join(
+                    f"<h2>{escape(heading)}</h2><ul>"
+                    + "".join(f"<li>{escape(label)}: {count:,}</li>" for label, count in rows.items())
+                    + "</ul>"
+                    for heading, rows in sections.items()
+                )
+                result_html = f"""
+                    <button type="button" id="copy">Copy summary</button>
+                    <span id="status" role="status"></span>
+                    <article id="summary">{summary_html}</article>
+                """
+            else:
+                result_html = "<p>No URLs found in the sitemap.</p>"
+
+    return HTMLResponse(
+        f"""<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sitemap Analyzer</title>
+    <style>
+        body {{ font: 1rem/1.5 system-ui, sans-serif; margin: 3rem auto; padding: 0 1rem; max-width: 42rem; }}
+        h2 {{ font-size: 1.15rem; }}
+        label, input {{ display: block; }}
+        input {{ box-sizing: border-box; width: 100%; margin: .4rem 0 .75rem; padding: .55rem; font: inherit; }}
+        button {{ font: inherit; padding: .35rem .8rem; cursor: pointer; }}
+        form {{ margin-bottom: 1.5rem; }}
+        #status {{ margin-left: .5rem; }}
+    </style>
+</head>
+<body>
+<main>
+    <h1>Sitemap Analyzer</h1>
+    <form action="summary" method="get">
+        <label for="sitemap-url">Sitemap URL</label>
+        <input id="sitemap-url" name="sitemap_url" type="url" required
+               placeholder="https://example.com/sitemap_index.xml" value="{escape(sitemap_url)}">
+        <button type="submit">Analyze sitemap</button>
+    </form>
+    {result_html}
+</main>
+<script>
+    document.getElementById("copy")?.addEventListener("click", async () => {{
+        const summary = document.getElementById("summary");
+        const status = document.getElementById("status");
+        const text = Array.from(summary.children, element => element.tagName === "UL"
+            ? Array.from(element.children, row => "- " + row.textContent).join("\\n")
+            : element.textContent
+        ).join("\\n\\n").replace(/(\\S)\\n\\n- /g, "$1\\n- ");
+        try {{
+            await navigator.clipboard.writeText(text);
+            status.textContent = "Copied.";
+        }} catch {{
+            const range = document.createRange();
+            range.selectNodeContents(summary);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            status.textContent = "Summary selected. Press Command+C or Ctrl+C to copy.";
+        }}
+    }});
+</script>
+</body>
+</html>""",
+        status_code=status_code,
+    )

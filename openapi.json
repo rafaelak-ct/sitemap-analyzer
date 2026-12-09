@@ -32,7 +32,33 @@
         "responses": {
           "200": {
             "description": "Successful Response",
-            "content": { "application/json": { "schema": {} } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sitemap_used": { "type": "string" },
+                    "total_urls": { "type": "integer" },
+                    "categories": {
+                      "type": "object",
+                      "additionalProperties": { "type": "integer" }
+                    },
+                    "summary_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Browser page with the formatted counts and a Copy summary button. Present it after the category counts and before the URL lists as a clickable link labeled Open copyable summary."
+                    },
+                    "urls": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Validation Error"
