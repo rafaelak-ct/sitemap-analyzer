@@ -376,12 +376,14 @@ def analyze(sitemap_url: Optional[str], domain: Optional[str]):
 
 
 @app.get("/summary", response_class=HTMLResponse, include_in_schema=False)
-def sitemap_summary(sitemap_url: str = "") -> HTMLResponse:
+def sitemap_summary(request: Request, domain: str = "", sitemap_url: str = "") -> HTMLResponse:
+    domain = domain.strip()
+    sitemap_url = sitemap_url.strip()
     result_html = ""
     status_code = 200
-    if sitemap_url.strip():
+    if domain or sitemap_url:
         try:
-            analysis = analyze(sitemap_url=sitemap_url, domain=None)
+            analysis = analyze(sitemap_url=sitemap_url, domain=domain)
         except HTTPException as error:
             status_code = error.status_code
             result_html = f'<p role="alert">{escape(str(error.detail))}</p>'
@@ -397,10 +399,17 @@ def sitemap_summary(sitemap_url: str = "") -> HTMLResponse:
                 result_html = f"""
                     <button type="button" id="copy">Copy summary</button>
                     <span id="status" role="status"></span>
-                    <article id="summary">{summary_html}</article>
+                    <article id="summary">
+                        <p><strong>Total URLs: {analysis["total_urls"]:,}</strong></p>
+                        {summary_html}
+                    </article>
                 """
             else:
-                result_html = "<p>No URLs found in the sitemap.</p>"
+                result_html = '<p><strong>Total URLs: 0</strong></p><p>No URLs found in the sitemap.</p>'
+            json_url = request.url_for("analyze_sitemap").include_query_params(
+                sitemap_url=analysis["sitemap_used"]
+            )
+            result_html += f'<p><a href="{escape(str(json_url))}">View JSON results</a></p>'
 
     return HTMLResponse(
         f"""<!doctype html>
@@ -423,10 +432,13 @@ def sitemap_summary(sitemap_url: str = "") -> HTMLResponse:
 <main>
     <h1>Sitemap Analyzer</h1>
     <form action="summary" method="get">
-        <label for="sitemap-url">Sitemap URL</label>
-        <input id="sitemap-url" name="sitemap_url" type="url" required
+        <label for="domain">Site URL</label>
+        <input id="domain" name="domain" type="text" inputmode="url"
+               placeholder="example.com" value="{escape(domain)}">
+        <label for="sitemap-url">Sitemap URL (optional, overrides site URL)</label>
+        <input id="sitemap-url" name="sitemap_url" type="url"
                placeholder="https://example.com/sitemap_index.xml" value="{escape(sitemap_url)}">
-        <button type="submit">Analyze sitemap</button>
+        <button type="submit">Analyze site</button>
     </form>
     {result_html}
 </main>
